@@ -191,6 +191,17 @@ async function scrapeSakrStatuses() {
   await page.goto(SAKR_PORTAL + 'orders/', { waitUntil: 'networkidle2', timeout: 30000 })
   await new Promise((r) => setTimeout(r, 6000))
 
+  // It's a DataTable defaulting to 25 rows/page — with more than 25 orders
+  // on file, everything past page 1 would silently read as "not found".
+  // Bump it to the max page size (500) so every order is on one page before
+  // scraping. Only present once the table itself is ready, which the wait
+  // above already guarantees.
+  const hasLengthSelect = await page.$('select[name="ordersTable_length"]')
+  if (hasLengthSelect) {
+    await page.select('select[name="ordersTable_length"]', '500')
+    await new Promise((r) => setTimeout(r, 2000))
+  }
+
   // Column positions match the pattern already confirmed working for the
   // ranking/audit scrapes this session: [.., Order ID, Reference ID, LBP,
   // USD, Delivery LBP, Delivery USD, Total LBP, Total USD, Status, Creation
