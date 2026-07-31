@@ -279,22 +279,27 @@ async function writeToSheet(order, colName, value) {
 
 async function submitToSakr(browser, order) {
   const page = await browser.newPage()
-  await page.setDefaultTimeout(30000)
+  // 60s (was 30s) — Render's free tier is slow enough that even the Chrome
+  // install *check* alone (a no-op when already installed) took 47s at boot.
+  // A real page navigation (server round trip + full render) can easily
+  // exceed 30s there even though it's fine on a real PC, which is exactly
+  // what caused "Navigation timeout of 30000ms exceeded" during login.
+  await page.setDefaultTimeout(60000)
 
   try {
     console.log(`\n→ ${order.name} (Shopify #${order.shopifyId}) | $${order.sellingPrice} | ${order.address}`)
 
-    await page.goto(SAKR_PORTAL, { waitUntil: 'domcontentloaded', timeout: 30000 })
+    await page.goto(SAKR_PORTAL, { waitUntil: 'domcontentloaded', timeout: 60000 })
     await new Promise((r) => setTimeout(r, 2000))
     if (!page.url().includes('orders')) {
       console.log('  Logging in...')
       await page.type('input[name="username"]', SAKR_USER, { delay: 40 })
       await page.type('input[name="password"]', SAKR_PASS, { delay: 40 })
       await page.click('#signinbtn')
-      await page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 30000 })
+      await page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 60000 })
     }
 
-    await page.goto(SAKR_PORTAL + 'orders/add.php', { waitUntil: 'domcontentloaded', timeout: 30000 })
+    await page.goto(SAKR_PORTAL + 'orders/add.php', { waitUntil: 'domcontentloaded', timeout: 60000 })
     await new Promise((r) => setTimeout(r, 1500))
 
     const nameParts = order.name.trim().split(/\s+/)
@@ -405,7 +410,7 @@ async function submitToSakr(browser, order) {
     // domcontentloaded fires before it's populated, so this needs both
     // networkidle2 and a real wait, not just a short pause (this was the
     // actual cause of "could not extract tracking code" failures).
-    await page.goto(SAKR_PORTAL + 'orders/', { waitUntil: 'networkidle2', timeout: 30000 })
+    await page.goto(SAKR_PORTAL + 'orders/', { waitUntil: 'networkidle2', timeout: 60000 })
     await new Promise((r) => setTimeout(r, 9000))
 
     // Matches the row by PHONE NUMBER (last 8 digits, same convention as the

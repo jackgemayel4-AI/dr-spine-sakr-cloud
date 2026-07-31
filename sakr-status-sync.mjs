@@ -172,23 +172,26 @@ async function ensureColumns(hasStatusCol, hasFinalStatusCol, lastCol) {
 async function scrapeSakrStatuses() {
   const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] })
   const page = await browser.newPage()
-  await page.setDefaultTimeout(30000)
+  // 60s (was 30s) — on Render's free tier a real page navigation can
+  // easily exceed 30s under load (see sakr-auto.mjs for the same fix and
+  // the reasoning: the Chrome install check alone took 47s at boot there).
+  await page.setDefaultTimeout(60000)
   await page.setViewport({ width: 1400, height: 1000 })
 
-  await page.goto(SAKR_PORTAL, { waitUntil: 'networkidle2', timeout: 30000 })
+  await page.goto(SAKR_PORTAL, { waitUntil: 'networkidle2', timeout: 60000 })
   await new Promise((r) => setTimeout(r, 1500))
 
   if (!page.url().includes('orders')) {
     await page.type('input[name="username"]', SAKR_USER, { delay: 30 })
     await page.type('input[name="password"]', SAKR_PASS, { delay: 30 })
     await page.click('#signinbtn')
-    await page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 30000 })
+    await page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 60000 })
   }
 
   // The orders table renders client-side after the page's own loading splash
   // — domcontentloaded fires before it's populated, so this needs both
   // networkidle2 and a real wait, not just a short pause.
-  await page.goto(SAKR_PORTAL + 'orders/', { waitUntil: 'networkidle2', timeout: 30000 })
+  await page.goto(SAKR_PORTAL + 'orders/', { waitUntil: 'networkidle2', timeout: 60000 })
   await new Promise((r) => setTimeout(r, 6000))
 
   // It's a DataTable defaulting to 25 rows/page — with more than 25 orders
