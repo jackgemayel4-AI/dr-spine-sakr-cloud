@@ -14,13 +14,29 @@
  */
 
 import { createServer } from 'http'
-import { spawn } from 'child_process'
+import { spawn, execSync } from 'child_process'
 import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const PORT = process.env.PORT || 3000
 const API_KEY = process.env.SAKR_API_KEY
+
+// The build step's own postinstall (`npx puppeteer browsers install chrome`
+// in package.json) should already do this — but on Render it was observed
+// to complete the build successfully while Chrome was still missing at
+// runtime, breaking every real Sakr action even though this lightweight
+// server itself stayed perfectly healthy. Checking again here, once per
+// boot, makes it self-healing regardless of what happened at build time —
+// Puppeteer's installer is a fast no-op if Chrome is already present, so a
+// normal restart isn't slowed down by this, only a boot where it's missing.
+try {
+  console.log('Checking Chrome installation for Puppeteer...')
+  execSync('npx puppeteer browsers install chrome', { cwd: __dirname, stdio: 'inherit' })
+  console.log('Chrome check complete.')
+} catch (err) {
+  console.error('Chrome install check failed:', err.message)
+}
 
 let running = false
 let currentTask = null
