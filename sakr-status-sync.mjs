@@ -184,8 +184,16 @@ async function scrapeSakrStatuses() {
   if (!page.url().includes('orders')) {
     await page.type('input[name="username"]', SAKR_USER, { delay: 30 })
     await page.type('input[name="password"]', SAKR_PASS, { delay: 30 })
-    await page.click('#signinbtn')
-    await page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 60000 })
+    // See sakr-auto.mjs for why click and waitForNavigation must run
+    // together, not sequentially, on a slow/throttled host.
+    try {
+      await Promise.all([
+        page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 60000 }),
+        page.click('#signinbtn'),
+      ])
+    } catch (navErr) {
+      if (!page.url().includes('orders')) throw navErr
+    }
   }
 
   // The orders table renders client-side after the page's own loading splash

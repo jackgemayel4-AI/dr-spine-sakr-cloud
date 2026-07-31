@@ -295,8 +295,29 @@ async function submitToSakr(browser, order) {
       console.log('  Logging in...')
       await page.type('input[name="username"]', SAKR_USER, { delay: 40 })
       await page.type('input[name="password"]', SAKR_PASS, { delay: 40 })
-      await page.click('#signinbtn')
-      await page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 60000 })
+      // Listening for navigation and clicking must happen together, not
+      // sequentially — on a throttled host, the click's own CDP round trip
+      // can take long enough that the page has ALREADY navigated by the
+      // time a separate waitForNavigation() call starts listening, which
+      // then waits out the full timeout for an event that already fired
+      // and is gone. This is the actual cause of "Navigation timeout
+      // exceeded" surviving even a much longer timeout on Render.
+      try {
+        await Promise.all([
+          page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 60000 }),
+          page.click('#signinbtn'),
+        ])
+      } catch (navErr) {
+        // Belt-and-suspenders: if we still somehow missed the navigation
+        // event, check whether login actually succeeded anyway before
+        // giving up — the URL is the ground truth, not whether our listener
+        // happened to catch the event.
+        if (page.url().includes('orders')) {
+          console.log('  (navigation event missed, but login actually succeeded)')
+        } else {
+          throw navErr
+        }
+      }
     }
 
     await page.goto(SAKR_PORTAL + 'orders/add.php', { waitUntil: 'domcontentloaded', timeout: 60000 })
