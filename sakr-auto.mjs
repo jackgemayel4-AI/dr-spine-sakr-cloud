@@ -345,21 +345,17 @@ async function submitToSakr(browser, order) {
       }
     }
 
-    await fill('#phone_number', phone)
+    // Every text field uses fillAndVerify now, not just names — on a slow
+    // shared-CPU host (Render's free tier vs. a dedicated PC), a keystroke
+    // can drop before the page settles, and phone/address/price silently
+    // missing is just as fatal to a real submission as a missing name.
+    await fillAndVerify('#phone_number', phone)
     await new Promise((r) => setTimeout(r, 3000))
 
     await fillAndVerify('#first_name', firstName)
     await fillAndVerify('#last_name', lastName)
-    await fill('#address', order.address)
-
-    await fill('#total_usd_price', order.sellingPrice)
-    await page.evaluate(() => {
-      const el = document.querySelector('#total_usd_price')
-      if (el) {
-        el.dispatchEvent(new Event('input', { bubbles: true }))
-        el.dispatchEvent(new Event('change', { bubbles: true }))
-      }
-    })
+    await fillAndVerify('#address', order.address)
+    await fillAndVerify('#total_usd_price', order.sellingPrice)
 
     if (cityMatch) {
       await page.evaluate((val) => {
@@ -388,14 +384,29 @@ async function submitToSakr(browser, order) {
         btn.click()
       }
     })
-    await new Promise((r) => setTimeout(r, 5000))
+    // 8s (was 5s) — Render's free tier is a slow shared CPU, not a dedicated
+    // PC. This exact fixed-delay-too-short race condition already caused
+    // "could not extract tracking code" once before at a shorter threshold;
+    // a slower host makes it easy to hit again unless the margin is generous.
+    await new Promise((r) => setTimeout(r, 8000))
+
+    // Still on the add-order page at this point if Sakr rejected the
+    // submission (validation error, etc.) instead of accepting it — grab
+    // any visible error text now, before navigating away to check for a
+    // tracking code, so a failure is diagnosable instead of just "could not
+    // extract tracking code" with no reason why.
+    const validationError = await page.evaluate(() => {
+      const el = document.querySelector('.alert-danger, .invalid-feedback, .text-danger, .alert.alert-danger')
+      return el && el.innerText.trim() ? el.innerText.trim() : null
+    })
+    if (validationError) console.log(`  ⚠ Sakr showed a validation error: ${validationError}`)
 
     // The orders table renders client-side after Sakr's own loading splash —
     // domcontentloaded fires before it's populated, so this needs both
     // networkidle2 and a real wait, not just a short pause (this was the
     // actual cause of "could not extract tracking code" failures).
     await page.goto(SAKR_PORTAL + 'orders/', { waitUntil: 'networkidle2', timeout: 30000 })
-    await new Promise((r) => setTimeout(r, 6000))
+    await new Promise((r) => setTimeout(r, 9000))
 
     // Matches the row by PHONE NUMBER (last 8 digits, same convention as the
     // rest of the codebase) instead of just grabbing any 6-digit number not
