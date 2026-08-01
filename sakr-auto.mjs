@@ -295,28 +295,25 @@ async function submitToSakr(browser, order) {
       console.log('  Logging in...')
       await page.type('input[name="username"]', SAKR_USER, { delay: 40 })
       await page.type('input[name="password"]', SAKR_PASS, { delay: 40 })
-      // Listening for navigation and clicking must happen together, not
-      // sequentially — on a throttled host, the click's own CDP round trip
-      // can take long enough that the page has ALREADY navigated by the
-      // time a separate waitForNavigation() call starts listening, which
-      // then waits out the full timeout for an event that already fired
-      // and is gone. This is the actual cause of "Navigation timeout
-      // exceeded" surviving even a much longer timeout on Render.
-      try {
-        await Promise.all([
-          page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 60000 }),
-          page.click('#signinbtn'),
-        ])
-      } catch (navErr) {
-        // Belt-and-suspenders: if we still somehow missed the navigation
-        // event, check whether login actually succeeded anyway before
-        // giving up — the URL is the ground truth, not whether our listener
-        // happened to catch the event.
-        if (page.url().includes('orders')) {
-          console.log('  (navigation event missed, but login actually succeeded)')
-        } else {
-          throw navErr
+      // Sakr's login button does NOT navigate directly — it fires an AJAX
+      // call to validate.php, shows a 1s success popup, and only THEN does
+      // `window.location = "orders/"`. That whole chain can take 20-30s
+      // even on a fast connection, and apparently much longer on Render's
+      // network path to Sakr's server (confirmed by direct testing: login
+      // always succeeds, just slowly). waitForNavigation()/Promise.all
+      // both rely on Puppeteer catching a specific navigation-lifecycle
+      // event, which is exactly what was silently getting missed. Polling
+      // the URL directly sidesteps that entirely — it doesn't care whether
+      // any particular event fired, only whether we ever actually landed
+      // on the orders page.
+      await page.click('#signinbtn')
+      const loginTimeout = 120000
+      const loginStart = Date.now()
+      while (!page.url().includes('orders')) {
+        if (Date.now() - loginStart > loginTimeout) {
+          throw new Error(`Login timed out after ${loginTimeout}ms — still on ${page.url()}`)
         }
+        await new Promise((r) => setTimeout(r, 1000))
       }
     }
 
