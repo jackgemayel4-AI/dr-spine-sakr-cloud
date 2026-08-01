@@ -38,6 +38,17 @@ try {
   console.error('Chrome install check failed:', err.message)
 }
 
+// Lets anyone (including outside tooling) confirm exactly which commit is
+// actually running on Render right now via GET /version, instead of relying
+// on redeploy screenshots — a past source of confusion where a fix was
+// pushed but it stayed unclear whether Render had actually picked it up yet.
+let GIT_SHA = 'unknown'
+try {
+  GIT_SHA = execSync('git rev-parse --short HEAD', { cwd: __dirname }).toString().trim()
+} catch (err) {
+  console.error('Could not read git SHA:', err.message)
+}
+
 let running = false
 let currentTask = null
 let lastLog = []
@@ -92,6 +103,12 @@ const server = createServer((req, res) => {
   if (req.url === '/') {
     res.writeHead(200)
     res.end(JSON.stringify({ ok: true, service: 'dr-spine-sakr-cloud' }))
+    return
+  }
+
+  if (req.url === '/version') {
+    res.writeHead(200)
+    res.end(JSON.stringify({ sha: GIT_SHA }))
     return
   }
 
