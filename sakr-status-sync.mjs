@@ -194,7 +194,13 @@ async function scrapeSakrStatuses() {
     const loginStart = Date.now()
     while (!page.url().includes('orders')) {
       if (Date.now() - loginStart > loginTimeout) {
-        throw new Error(`Login timed out after ${loginTimeout}ms — still on ${page.url()}`)
+        // Surface what Sakr's page actually says instead of just "timed
+        // out" — see sakr-auto.mjs for why this matters.
+        let pageText = '(could not read page text)'
+        try {
+          pageText = (await page.evaluate(() => document.body.innerText)).slice(0, 300)
+        } catch {}
+        throw new Error(`Login timed out after ${loginTimeout}ms — still on ${page.url()} — page says: ${JSON.stringify(pageText)}`)
       }
       await new Promise((r) => setTimeout(r, 1000))
     }

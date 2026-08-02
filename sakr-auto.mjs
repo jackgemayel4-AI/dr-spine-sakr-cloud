@@ -311,7 +311,16 @@ async function submitToSakr(browser, order) {
       const loginStart = Date.now()
       while (!page.url().includes('orders')) {
         if (Date.now() - loginStart > loginTimeout) {
-          throw new Error(`Login timed out after ${loginTimeout}ms — still on ${page.url()}`)
+          // Surface what Sakr's page actually says instead of just "timed
+          // out" — a generic timeout message previously sent debugging down
+          // the wrong path (suspected a Puppeteer race condition) when the
+          // real cause (e.g. a rejected login, a bot/IP challenge) was
+          // sitting right there in the page text the whole time.
+          let pageText = '(could not read page text)'
+          try {
+            pageText = (await page.evaluate(() => document.body.innerText)).slice(0, 300)
+          } catch {}
+          throw new Error(`Login timed out after ${loginTimeout}ms — still on ${page.url()} — page says: ${JSON.stringify(pageText)}`)
         }
         await new Promise((r) => setTimeout(r, 1000))
       }
