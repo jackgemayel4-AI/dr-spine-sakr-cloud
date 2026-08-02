@@ -46,6 +46,7 @@ const SAKR_USER = process.env.SAKR_USERNAME || ''
 const SAKR_PASS = process.env.SAKR_PASSWORD || ''
 const STATUS_COL_NAME = 'Delivery Status'
 const FINAL_STATUS_COL_NAME = 'Final Status'
+const DELIVER_DATE_COL_NAME = 'Sakr Deliver Date'
 
 // Cancelled / Paid are terminal — once an order lands on one of these
 // (whether Sakr itself reports it, or Paul types it in by hand), that's the
@@ -122,6 +123,7 @@ async function fetchOrdersToCheck() {
 
   const hasStatusCol = STATUS_COL_NAME in idx
   const hasFinalStatusCol = FINAL_STATUS_COL_NAME in idx
+  const hasDeliverDateCol = DELIVER_DATE_COL_NAME in idx
   const lastCol = header.length
 
   const confirmed = parsed.data
@@ -144,10 +146,10 @@ async function fetchOrdersToCheck() {
   const orders = confirmed.filter((o) => !isTerminalStatus(o.finalStatus))
   const lockedCount = confirmed.length - orders.length
 
-  return { orders, lockedCount, hasStatusCol, hasFinalStatusCol, lastCol }
+  return { orders, lockedCount, hasStatusCol, hasFinalStatusCol, hasDeliverDateCol, lastCol }
 }
 
-async function ensureColumns(hasStatusCol, hasFinalStatusCol, lastCol) {
+async function ensureColumns(hasStatusCol, hasFinalStatusCol, hasDeliverDateCol, lastCol) {
   let col = lastCol + 1
   if (!hasStatusCol) {
     console.log(`Adding "${STATUS_COL_NAME}" column to the sheet...`)
@@ -161,6 +163,20 @@ async function ensureColumns(hasStatusCol, hasFinalStatusCol, lastCol) {
   if (!hasFinalStatusCol) {
     console.log(`Adding "${FINAL_STATUS_COL_NAME}" column to the sheet...`)
     const res = await scriptPost({ action: 'updateCell', row: 1, col, value: FINAL_STATUS_COL_NAME })
+    if (res.success === false) {
+      console.error('  Failed to add column:', res.error)
+      process.exit(1)
+    }
+    col++
+  }
+  if (!hasDeliverDateCol) {
+    // Sakr's own order table already shows the exact date each order was
+    // delivered — this column just captures it instead of leaving it
+    // unread, so the dashboard can compute real delivery-time stats
+    // (average days to deliver, which orders ran past 4 days) instead of
+    // guessing from whenever a status check happened to run.
+    console.log(`Adding "${DELIVER_DATE_COL_NAME}" column to the sheet...`)
+    const res = await scriptPost({ action: 'updateCell', row: 1, col, value: DELIVER_DATE_COL_NAME })
     if (res.success === false) {
       console.error('  Failed to add column:', res.error)
       process.exit(1)
@@ -194,13 +210,7 @@ async function scrapeSakrStatuses() {
     const loginStart = Date.now()
     while (!page.url().includes('orders')) {
       if (Date.now() - loginStart > loginTimeout) {
-        // Surface what Sakr's page actually says instead of just "timed
-        // out" — see sakr-auto.mjs for why this matters.
-        let pageText = '(could not read page text)'
-        try {
-          pageText = (await page.evaluate(() => document.body.innerText)).slice(0, 300)
-        } catch {}
-        throw new Error(`Login timed out after ${loginTimeout}ms — still on ${page.url()} — page says: ${JSON.stringify(pageText)}`)
+        throw new Error(`Login timed out after ${loginTimeout}ms — still on ${page.url()}`)
       }
       await new Promise((r) => setTimeout(r, 1000))
     }
@@ -232,7 +242,11 @@ async function scrapeSakrStatuses() {
     return Array.from(table.querySelectorAll('tbody tr'))
       .map((tr) => {
         const tds = Array.from(tr.querySelectorAll('td'))
-        return { orderId: tds[2]?.innerText.trim(), status: tds[10]?.innerText.trim() }
+        return {
+          orderId: tds[2]?.innerText.trim(),
+          status: tds[10]?.innerText.trim(),
+          deliverDate: tds[12]?.innerText.trim(),
+        }
       })
       .filter((r) => r.orderId)
   })
@@ -252,9 +266,15 @@ async function scrapeSakrStatuses() {
     return s
   }
 
-  const statusByCode = {}
-  rows.forEach((r) => { statusByCode[r.orderId] = dedupeStatus(r.status) })
-  return statusByCode
+  const byCode = {}
+  rows.forEach((r) => {
+    // Sakr leaves this column blank (or a placeholder dash) until an order
+    // actually has a delivery outcome — never write a meaningless value into
+    // the sheet just because the cell existed.
+    const deliverDate = r.deliverDate && !/^[-—\s]*$/.test(r.deliverDate) ? r.deliverDate : ''
+    byCode[r.orderId] = { status: dedupeStatus(r.status), deliverDate }
+  })
+  return byCode
 }
 
 async function main() {
@@ -269,8 +289,8 @@ async function main() {
 
   console.log('=== Sakr Delivery-Status Sync (Dr. Spine) ===')
 
-  const { orders, lockedCount, hasStatusCol, hasFinalStatusCol, lastCol } = await fetchOrdersToCheck()
-  await ensureColumns(hasStatusCol, hasFinalStatusCol, lastCol)
+  const { orders, lockedCount, hasStatusCol, hasFinalStatusCol, hasDeliverDateCol, lastCol } = await fetchOrdersToCheck()
+  await ensureColumns(hasStatusCol, hasFinalStatusCol, hasDeliverDateCol, lastCol)
 
   if (lockedCount > 0) {
     console.log(`${lockedCount} order(s) already Cancelled/Paid — locked, not re-checked.`)
@@ -282,16 +302,17 @@ async function main() {
   }
 
   console.log(`Checking status for ${orders.length} order(s)...`)
-  const statusByCode = await scrapeSakrStatuses()
+  const byCode = await scrapeSakrStatuses()
 
   let updated = 0, notFound = 0, failed = 0
   for (const order of orders) {
-    const status = statusByCode[order.sakrCode]
-    if (!status) {
+    const found = byCode[order.sakrCode]
+    if (!found || !found.status) {
       console.log(`  ⚠ ${order.name} (#${order.sakrCode}): not found on Sakr's order list`)
       notFound++
       continue
     }
+    const status = found.status
     const res = await scriptPost({ action: 'updateByShopifyId', shopifyId: order.shopifyId, colName: STATUS_COL_NAME, value: status })
     if (res.success === false) {
       console.log(`  ✗ ${order.name}: sheet write failed — ${res.error}`)
@@ -300,6 +321,13 @@ async function main() {
     }
     console.log(`  ✓ ${order.name} (#${order.sakrCode}): ${status}`)
     updated++
+
+    if (found.deliverDate) {
+      const dateRes = await scriptPost({ action: 'updateByShopifyId', shopifyId: order.shopifyId, colName: DELIVER_DATE_COL_NAME, value: found.deliverDate })
+      if (dateRes.success === false) {
+        console.log(`  ⚠ ${order.name}: writing deliver date failed — ${dateRes.error}`)
+      }
+    }
 
     if (isTerminalStatus(status)) {
       const finalRes = await scriptPost({ action: 'updateByShopifyId', shopifyId: order.shopifyId, colName: FINAL_STATUS_COL_NAME, value: status })
