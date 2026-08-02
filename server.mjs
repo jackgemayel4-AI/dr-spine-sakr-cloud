@@ -136,6 +136,12 @@ const server = createServer((req, res) => {
     return
   }
 
+  if (req.url === '/meta-sync' && req.method === 'POST') {
+    res.writeHead(200)
+    res.end(JSON.stringify(startScript('meta-sync.mjs', 'meta-sync')))
+    return
+  }
+
   res.writeHead(404)
   res.end(JSON.stringify({ error: 'Not found' }))
 })
