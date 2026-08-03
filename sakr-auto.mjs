@@ -397,15 +397,27 @@ async function submitToSakr(browser, order) {
         sel.dispatchEvent(new Event('change', { bubbles: true }))
         if (window.jQuery && window.jQuery(sel).data('select2')) window.jQuery(sel).val(val).trigger('change')
       }, cityMatch.val)
-      await new Promise((r) => setTimeout(r, 2500))
     }
 
-    const deliveryCost = await page.evaluate(() => {
-      const el = document.querySelector('#dc_usd')
-      if (!el) return null
-      const val = parseFloat(el.value)
-      return !isNaN(val) && val > 0 && val < 100 ? val : null
-    })
+    // Sakr's own JS calculates #dc_usd asynchronously after the city change
+    // event — a single fixed 2.5s check was fine when the site responded
+    // quickly, but silently came back null (no error, nothing written to
+    // the sheet) whenever Sakr or Render's shared CPU was running slow,
+    // exactly the conditions seen the night this was found. Polling for up
+    // to 10s instead of checking once fixes that without slowing down the
+    // common case, which usually resolves in well under a second.
+    let deliveryCost = null
+    const dcDeadline = Date.now() + 10000
+    while (Date.now() < dcDeadline) {
+      deliveryCost = await page.evaluate(() => {
+        const el = document.querySelector('#dc_usd')
+        if (!el) return null
+        const val = parseFloat(el.value)
+        return !isNaN(val) && val > 0 && val < 100 ? val : null
+      })
+      if (deliveryCost !== null) break
+      await new Promise((r) => setTimeout(r, 500))
+    }
     console.log(`  Delivery charge: ${deliveryCost !== null ? '$' + deliveryCost : '⚠ not loaded'}`)
 
     await page.evaluate(() => {
