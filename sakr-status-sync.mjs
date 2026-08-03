@@ -194,7 +194,12 @@ async function scrapeSakrStatuses() {
   await page.setDefaultTimeout(60000)
   await page.setViewport({ width: 1400, height: 1000 })
 
-  await page.goto(SAKR_PORTAL, { waitUntil: 'networkidle2', timeout: 60000 })
+  // domcontentloaded, not networkidle2 — this page keeps background
+  // connections open (analytics/polling), so networkidle2 can hang here far
+  // longer than the page actually takes to become usable. Same fix already
+  // proven out in sakr-auto.mjs; the orders/ goto further down is different
+  // (needs networkidle2, see comment there) so it's left alone.
+  await page.goto(SAKR_PORTAL, { waitUntil: 'domcontentloaded', timeout: 60000 })
   await new Promise((r) => setTimeout(r, 1500))
 
   if (!page.url().includes('orders')) {
@@ -210,7 +215,15 @@ async function scrapeSakrStatuses() {
     const loginStart = Date.now()
     while (!page.url().includes('orders')) {
       if (Date.now() - loginStart > loginTimeout) {
-        throw new Error(`Login timed out after ${loginTimeout}ms — still on ${page.url()}`)
+        // Surface what Sakr's page actually says instead of just "timed
+        // out" — see sakr-auto.mjs for why this matters (a generic timeout
+        // message previously hid a real rejection/IP-block sitting right
+        // there in the page text).
+        let pageText = '(could not read page text)'
+        try {
+          pageText = (await page.evaluate(() => document.body.innerText)).slice(0, 300)
+        } catch {}
+        throw new Error(`Login timed out after ${loginTimeout}ms — still on ${page.url()} — page says: ${JSON.stringify(pageText)}`)
       }
       await new Promise((r) => setTimeout(r, 1000))
     }
