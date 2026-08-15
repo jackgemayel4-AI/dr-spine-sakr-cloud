@@ -108,12 +108,30 @@ function findAction(actions, type) {
   return hit ? Number(hit.value) : null
 }
 
+// Pulls the actual words out of a creative, wherever Meta happens to store
+// them for that ad's format — a single image/video ad keeps them under
+// object_story_spec (link_data for image/link ads, video_data for video
+// ads), while a dynamic creative ad (multiple text variants Meta rotates
+// itself) keeps them under asset_feed_spec instead. Falls back through both
+// so the AI Analyst always gets real copy to read, not just a thumbnail.
+function extractCreativeCopy(creative) {
+  const story = creative.object_story_spec || {}
+  const linkData = story.link_data || {}
+  const videoData = story.video_data || {}
+  const assetFeed = creative.asset_feed_spec || {}
+
+  const bodyText = linkData.message || videoData.message || assetFeed.bodies?.[0]?.text || null
+  const headline = linkData.name || videoData.title || assetFeed.titles?.[0]?.text || null
+  const description = linkData.description || videoData.link_description || assetFeed.descriptions?.[0]?.text || null
+  return { bodyText, headline, description }
+}
+
 async function syncAds() {
   console.log('Syncing ads…')
   const data = await metaGet(`/act_${AD_ACCOUNT_ID}/ads`, TOKEN, {
     fields: [
       'id,name,status,campaign_id,campaign{name},adset{name}',
-      'creative{thumbnail_url,image_url,video_id}',
+      'creative{thumbnail_url,image_url,video_id,object_story_spec{link_data{message,name,description},video_data{message,title,link_description}},asset_feed_spec{bodies{text},titles{text},descriptions{text}}}',
       'insights.date_preset(last_30d){spend,impressions,reach,clicks,ctr,cpm,actions,action_values,video_thruplay_watched_actions,video_p25_watched_actions,video_p50_watched_actions,video_p75_watched_actions,video_p100_watched_actions,video_avg_time_watched_actions}',
     ].join(','),
     limit: '200',
@@ -121,6 +139,7 @@ async function syncAds() {
 
   const rows = (data.data || []).map((ad) => {
     const creative = ad.creative || {}
+    const copy = extractCreativeCopy(creative)
     const insight = ad.insights?.data?.[0] || {}
     const actions = insight.actions || []
     const actionValues = insight.action_values || []
@@ -147,6 +166,9 @@ async function syncAds() {
       video_p100: findAction(insight.video_p100_watched_actions, 'video_view') || 0,
       video_avg_watch_sec: findAction(insight.video_avg_time_watched_actions, 'video_view') || 0,
       thumbnail_url: creative.thumbnail_url || creative.image_url || null,
+      body_text: copy.bodyText,
+      headline: copy.headline,
+      description: copy.description,
       updated_at: new Date().toISOString(),
     }
   })
