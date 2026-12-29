@@ -17,10 +17,19 @@ import { createServer } from 'http'
 import { spawn, execSync } from 'child_process'
 import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
+import { createHash, timingSafeEqual } from 'crypto'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const PORT = process.env.PORT || 3000
 const API_KEY = process.env.SAKR_API_KEY
+
+// Security audit 2026-12-29 (AT-74): plain !== leaks the key byte-by-byte via response-time
+// differences; same constant-time pattern as the sibling dr-spine-automation-cloud/server.mjs.
+const sameKey = (given, expected) => {
+  const a = createHash('sha256').update(String(given || '')).digest()
+  const b = createHash('sha256').update(String(expected || '')).digest()
+  return timingSafeEqual(a, b) && Boolean(expected)
+}
 
 // The build step's own postinstall (`npx puppeteer browsers install chrome`
 // in package.json) should already do this — but on Render it was observed
@@ -112,7 +121,7 @@ const server = createServer((req, res) => {
     return
   }
 
-  if (!API_KEY || req.headers['x-api-key'] !== API_KEY) {
+  if (!sameKey(req.headers['x-api-key'], API_KEY)) {
     res.writeHead(401)
     res.end(JSON.stringify({ error: 'Unauthorized' }))
     return
